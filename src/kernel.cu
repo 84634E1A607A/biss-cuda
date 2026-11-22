@@ -112,10 +112,19 @@ __device__ __forceinline__ P2 BS7(uint32_t fa, uint32_t fb, uint32_t fc,
   return P2{t0 ^ (fe & t1), t2 ^ (fe & t3)};
 }
 
+__device__ __forceinline__ uint32_t Xor3(uint32_t a, uint32_t b, uint32_t c) {
+  uint32_t r;
+  asm("lop3.b32 %0, %1, %2, %3, 0x96;" : "=r"(r) : "r"(a), "r"(b), "r"(c));
+  return r;
+}
+
 __device__ __forceinline__ U4 Extra(U4 B2, U4 B3, U4 B4, U4 B5, U4 B6, U4 B7,
                                     U4 B8) {
-  return U4{B8.z ^ B5.w ^ B2.y ^ B7.x, B4.w ^ B7.z ^ B3.x ^ B4.y,
-            B5.x ^ B7.y ^ B2.w ^ B3.z, B2.x ^ B5.y ^ B6.z ^ B8.w};
+  // Four-input XORs fused into XOR3+XOR (2 LOP3 each instead of 3).
+  return U4{Xor3(Xor3(B8.z, B5.w, B2.y), B7.x, 0),
+            Xor3(Xor3(B4.w, B7.z, B3.x), B4.y, 0),
+            Xor3(Xor3(B5.x, B7.y, B2.w), B3.z, 0),
+            Xor3(Xor3(B2.x, B5.y, B6.z), B8.w, 0)};
 }
 
 __device__ __forceinline__ U4 TNB(U4 nb, uint32_t p) {

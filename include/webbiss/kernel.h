@@ -27,7 +27,22 @@ std::string GpuSummary();
 bool GpuSearch(const SearchConfig& cfg, uint64_t start, uint64_t end,
                std::vector<uint64_t>* survivors, std::string* error);
 
-// Selftest helper that returns D(C0)[0..3] and the plaintext prefix P[0..3].
+// Reuses eight bytes of device memory across selftest cases on the same GPU.
+class GpuDebugBuffer {
+ public:
+  GpuDebugBuffer() = default;
+  ~GpuDebugBuffer();
+  GpuDebugBuffer(const GpuDebugBuffer&) = delete;
+  GpuDebugBuffer& operator=(const GpuDebugBuffer&) = delete;
+
+  bool ReadPlaintext(uint64_t ordinal, const SearchSample& sample,
+                     uint8_t block[4], uint8_t prefix[4], std::string* error);
+
+ private:
+  uint8_t* bytes_ = nullptr;
+};
+
+// Returns D(C0)[0..3] and the plaintext prefix P[0..3] for a single case.
 bool GpuDebugPlaintext(uint64_t ordinal, const SearchSample& sample,
                        uint8_t block[4], uint8_t prefix[4],
                        std::string* error);

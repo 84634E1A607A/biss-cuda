@@ -459,13 +459,14 @@ int CmdSelftest(const Args& a) {
   std::printf("device: %s\n", webbiss::GpuSummary().c_str());
 
   const int iters = a.quick ? 200 : a.selftest_iters;
+  webbiss::GpuDebugBuffer debug_buffer;
   int gpu_bad = 0;
   for (int i = 0; i < iters; ++i) {
     const uint64_t ord = rng() & ((1ull << 48) - 1);
     SearchSample s;
     for (auto& w : s.w) w = static_cast<uint32_t>(rng());
     uint8_t blk[4], pref[4];
-    if (!webbiss::GpuDebugPlaintext(ord, s, blk, pref, &err)) {
+    if (!debug_buffer.ReadPlaintext(ord, s, blk, pref, &err)) {
       std::fprintf(stderr, "selftest gpu: %s\n", err.c_str());
       return 1;
     }
@@ -634,6 +635,7 @@ int CmdSearch(const Args& a) {
     }
   }
 
+  const uint64_t run_start = cur;
   const double t_start = NowSeconds();
   uint64_t total_keys = end - start;
   uint64_t done = cur - start;
@@ -692,12 +694,13 @@ int CmdSearch(const Args& a) {
   }
   std::printf("\n");
   const double wall = NowSeconds() - t_start;
+  const uint64_t run_keys = cur - run_start;
   std::printf("search %s: covered 0x%" PRIX64 "..0x%" PRIX64
               " (%" PRIu64 " keys) in %.1f s (%.2f G keys/s), survivors=%" PRIu64
               "\n",
-              found_count ? "hit" : (cur >= end ? "exhausted" : "stopped"), start,
-              cur, cur - start, wall,
-              wall > 0 ? static_cast<double>(cur - start) / wall / 1e9 : 0.0,
+              found_count ? "hit" : (cur >= end ? "exhausted" : "stopped"), run_start,
+              cur, run_keys, wall,
+              wall > 0 ? static_cast<double>(run_keys) / wall / 1e9 : 0.0,
               survivors_total);
 
   if (found_count) {

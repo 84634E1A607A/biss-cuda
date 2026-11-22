@@ -14,6 +14,7 @@ __device__ __forceinline__ void Topo284BlockRound(
     uint32_t g0, uint32_t g1, uint32_t g2,
     uint32_t* r1, uint32_t* r2, uint32_t* r3, uint32_t* r4,
     uint32_t* r5, uint32_t* r6, uint32_t* r7, uint32_t* r8) {
+  constexpr uint32_t lane_mask = 0xFFFFFFFFu;
   uint32_t i0; asm("lop3.b32 %0, %1, %2, %3, 0x96;" : "=r"(i0) : "r"(k0), "r"(g0), "r"(r7[0]));
   uint32_t i1; asm("lop3.b32 %0, %1, %2, %3, 0x96;" : "=r"(i1) : "r"(k1), "r"(g1), "r"(r7[1]));
   uint32_t i2; asm("lop3.b32 %0, %1, %2, %3, 0x96;" : "=r"(i2) : "r"(k2), "r"(g2), "r"(r7[2]));

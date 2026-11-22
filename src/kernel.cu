@@ -254,7 +254,7 @@ __device__ __forceinline__ void InitStreamFromPlanes(const uint32_t planes[8][8]
 // A/B must already hold the key planes.  Returns the surviving lane mask
 // (union over up to four expected prefixes) when do_filter is set.
 __device__ __forceinline__ uint32_t CheckStream(
-    const uint32_t sample[4], const uint32_t prefs[4],
+    uint32_t s2, const uint32_t prefs[4],
     const uint32_t block[4][8], U4* A, U4* B, uint32_t* ks_out, int ks_lane,
     bool do_filter, const PtPlanes& pt) {
   U4 D{0, 0, 0, 0}, E{0, 0, 0, 0}, F{0, 0, 0, 0};
@@ -299,7 +299,7 @@ __device__ __forceinline__ uint32_t CheckStream(
       ks_out[bi] = byte;
     }
     if (!do_filter) continue;
-    const uint32_t c = (sample[2] >> (8 * bi)) & 0xFF;
+    const uint32_t c = (s2 >> (8 * bi)) & 0xFF;
 #pragma unroll
     for (int pi = 0; pi < 4; ++pi) {
       const uint32_t e = (prefs[pi] >> (8 * bi)) & 0xFF;
@@ -370,8 +370,8 @@ __device__ __forceinline__ void BsBlockDecrypt(const uint32_t planes[8][8],
 }
 
 __global__ void __launch_bounds__(128, 3) SearchKernel(
-    uint64_t base, uint64_t count, uint32_t s0, uint32_t s1, uint32_t s2,
-    uint32_t s3, uint32_t p0, uint32_t p1, uint32_t p2, uint32_t p3,
+    uint64_t base, uint64_t count, uint32_t s2,
+    uint32_t p0, uint32_t p1, uint32_t p2, uint32_t p3,
     uint64_t* survivors, unsigned long long* survivor_count,
     unsigned long long max_survivors, int* overflow, PtPlanes pt) {
   const uint64_t gid =
@@ -379,7 +379,6 @@ __global__ void __launch_bounds__(128, 3) SearchKernel(
   const uint64_t group = base + gid * 32ull;
   if (group >= base + count) return;
 
-  const uint32_t sample[4] = {s0, s1, s2, s3};
   const uint32_t prefs[4] = {p0, p1, p2, p3};
   uint32_t planes[8][8];
   BuildKeyPlanes(group, planes);
@@ -388,7 +387,7 @@ __global__ void __launch_bounds__(128, 3) SearchKernel(
 
   U4 A[10], B[10];
   InitStreamFromPlanes(planes, A, B);
-  uint32_t hit = CheckStream(sample, prefs, block, A, B, nullptr, 0, true, pt);
+  uint32_t hit = CheckStream(s2, prefs, block, A, B, nullptr, 0, true, pt);
   while (hit) {
     const int lane = __ffs(hit) - 1;
     hit &= hit - 1;
@@ -401,11 +400,9 @@ __global__ void __launch_bounds__(128, 3) SearchKernel(
   }
 }
 
-__global__ void DebugKernel(uint64_t ordinal, uint32_t s0, uint32_t s1,
-                            uint32_t s2, uint32_t s3, uint8_t* out_block,
+__global__ void DebugKernel(uint64_t ordinal, uint32_t s2, uint8_t* out_block,
                             uint8_t* out_prefix, PtPlanes pt) {
   if (threadIdx.x != 0 || blockIdx.x != 0) return;
-  const uint32_t sample[4] = {s0, s1, s2, s3};
   const uint64_t group = ordinal & ~31ull;
   const int lane = static_cast<int>(ordinal & 31);
   uint32_t planes[8][8];
@@ -421,9 +418,9 @@ __global__ void DebugKernel(uint64_t ordinal, uint32_t s0, uint32_t s1,
   InitStreamFromPlanes(planes, A, B);
   const uint32_t no_prefs[4] = {0, 0, 0, 0};
   uint32_t ks[4] = {0, 0, 0, 0};
-  CheckStream(sample, no_prefs, block, A, B, ks, lane, false, pt);
+  CheckStream(s2, no_prefs, block, A, B, ks, lane, false, pt);
   for (int bi = 0; bi < 4; ++bi) {
-    const uint32_t c = (sample[2] >> (8 * bi)) & 0xFF;
+    const uint32_t c = (s2 >> (8 * bi)) & 0xFF;
     out_prefix[bi] =
         static_cast<uint8_t>(ks[bi] ^ c ^ out_block[bi]);
   }
@@ -540,8 +537,8 @@ bool GpuSearch(const SearchConfig& cfg, uint64_t start, uint64_t end,
     const uint64_t groups = n / 32;
     const int blocks = static_cast<int>((groups + threads - 1) / threads);
     SearchKernel<<<blocks, threads>>>(
-        cur, n, sample.w[0], sample.w[1], sample.w[2], sample.w[3], prefs[0],
-        prefs[1], prefs[2], prefs[3], g_survivors, g_survivor_count,
+        cur, n, sample.w[2], prefs[0], prefs[1], prefs[2], prefs[3],
+        g_survivors, g_survivor_count,
         kMaxSurvivors, g_overflow, pt);
     if (!CudaOk(cudaGetLastError(), "search launch", error)) return false;
     cur += n;
@@ -575,27 +572,33 @@ bool GpuSearch(const SearchConfig& cfg, uint64_t start, uint64_t end,
   return true;
 }
 
+GpuDebugBuffer::~GpuDebugBuffer() {
+  if (bytes_) cudaFree(bytes_);
+}
+
+bool GpuDebugBuffer::ReadPlaintext(uint64_t ordinal, const SearchSample& sample,
+                                   uint8_t block[4], uint8_t prefix[4],
+                                   std::string* error) {
+  uint8_t result[8];
+  if (!bytes_ && !CudaOk(cudaMalloc(&bytes_, sizeof(result)), "malloc debug result", error)) {
+    return false;
+  }
+  DebugKernel<<<1, 1>>>(ordinal, sample.w[2], bytes_, bytes_ + 4, MakePtPlanes(sample));
+  if (!CudaOk(cudaGetLastError(), "debug launch", error) ||
+      !CudaOk(cudaMemcpy(result, bytes_, sizeof(result), cudaMemcpyDeviceToHost),
+              "copy debug result", error)) {
+    return false;
+  }
+  std::copy_n(result, 4, block);
+  std::copy_n(result + 4, 4, prefix);
+  return true;
+}
+
 bool GpuDebugPlaintext(uint64_t ordinal, const SearchSample& sample,
                        uint8_t block[4], uint8_t prefix[4],
                        std::string* error) {
-  uint8_t* d_block = nullptr;
-  uint8_t* d_prefix = nullptr;
-  if (!CudaOk(cudaMalloc(&d_block, 4), "malloc debug block", error)) return false;
-  if (!CudaOk(cudaMalloc(&d_prefix, 4), "malloc debug prefix", error)) {
-    cudaFree(d_block);
-    return false;
-  }
-  DebugKernel<<<1, 1>>>(ordinal, sample.w[0], sample.w[1], sample.w[2],
-                        sample.w[3], d_block, d_prefix, MakePtPlanes(sample));
-  bool ok = CudaOk(cudaGetLastError(), "debug launch", error) &&
-            CudaOk(cudaDeviceSynchronize(), "debug sync", error) &&
-            CudaOk(cudaMemcpy(block, d_block, 4, cudaMemcpyDeviceToHost),
-                    "copy debug block", error) &&
-            CudaOk(cudaMemcpy(prefix, d_prefix, 4, cudaMemcpyDeviceToHost),
-                    "copy debug prefix", error);
-  cudaFree(d_block);
-  cudaFree(d_prefix);
-  return ok;
+  GpuDebugBuffer buffer;
+  return buffer.ReadPlaintext(ordinal, sample, block, prefix, error);
 }
 
 }  // namespace webbiss

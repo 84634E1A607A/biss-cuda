@@ -283,7 +283,7 @@ __device__ __forceinline__ uint32_t CheckStream(
   }
 
   uint32_t masks[4] = {kAllLanes, kAllLanes, kAllLanes, kAllLanes};
-#pragma unroll
+#pragma unroll 1
   for (int bi = 0; bi < 4; ++bi) {
     uint32_t op[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 #pragma unroll
@@ -360,7 +360,7 @@ __device__ __forceinline__ void BsBlockDecrypt(const uint32_t planes[8][8],
     const uint32_t g0 = (g & 1) ? kAllLanes : 0u;
     const uint32_t g1 = (g & 2) ? kAllLanes : 0u;
     const uint32_t g2 = (g & 4) ? kAllLanes : 0u;
-#pragma unroll 1
+#pragma unroll
     for (int j_step = 0; j_step < 8; ++j_step) {
       const int base = (7 - j_step) * 8;
       detail::Topo284BlockRound(
@@ -378,7 +378,7 @@ __device__ __forceinline__ void BsBlockDecrypt(const uint32_t planes[8][8],
   }
 }
 
-__global__ void __launch_bounds__(128, 3) SearchKernel(
+__global__ void __launch_bounds__(128, 2) SearchKernel(
     uint64_t base, uint64_t count, uint32_t s2,
     uint32_t p0, uint32_t p1, uint32_t p2, uint32_t p3,
     uint64_t* survivors, unsigned long long* survivor_count,
